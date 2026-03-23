@@ -998,10 +998,6 @@ class Target:
   def indent(self):
     return "  " * self.indent_level
 
-  def get_natural_lanes_num(self, ty):
-    """Returns a number of lanes in the native vector type."""
-    return self.vector_bits // ty.size
-
   def as_buffer(self, arg, buffers):
     b = None
     if isinstance(arg, Var):
@@ -1384,11 +1380,6 @@ class Target:
         else:
           str_args.append(f"{arg}_{j}_{k}{self.simd_suffix(op)}")
 
-    lanes = (
-        f"min({op_natural_vector_size}, (size_t)std::max<int>(j -"
-        f" {k * output_lanes} - {offset}, 0))"
-    )
-
     if not is_store:
       self.result += " = "
 
@@ -1396,14 +1387,14 @@ class Target:
     if is_load:
       mem_op = "simd::load"
       if is_rem_width:
-        str_args.append(lanes)
+        str_args.append("j")
         str_args.append(f"simd::undef<{op.ty.lanes}>()")
       else:
         str_args.append(f"{self.legalize_type(op.ty)}::N")
     elif is_store:
       mem_op = "simd::store"
       if is_rem_width:
-        str_args.append(lanes)
+        str_args.append("j")
     elif op.name in self.infix_ops:
       pass
     else:
@@ -1604,29 +1595,29 @@ class Target:
 
     ast = copy.deepcopy(func.value)
 
-    natural_lanes = self.get_natural_lanes_num(func.value.ty)
-    ast = self.vectorize(ast, natural_lanes, {})
-    ast = self.pattern_match(ast, {})
-
-    constants = {}
-    ast = self.lift_constants(ast, constants)
-
-    values = {}
-    ops = []
-    self.linearize(ast, ops, values)
-
-    ops.append((
-        None,
-        Op(
-            func.value.ty.with_lanes(natural_lanes),
-            "store",
-            [func.to, values[ast]],
-        ),
-    ))
-
     for tile in tile_shapes:
       tile_width = tile[1]
       tile_height = tile[0]
+
+      natural_lanes = tile_width
+      ast = self.vectorize(ast, natural_lanes, {})
+      ast = self.pattern_match(ast, {})
+
+      constants = {}
+      ast = self.lift_constants(ast, constants)
+
+      values = {}
+      ops = []
+      self.linearize(ast, ops, values)
+
+      ops.append((
+          None,
+          Op(
+              func.value.ty.with_lanes(natural_lanes),
+              "store",
+              [func.to, values[ast]],
+          ),
+      ))
 
       self.begin_function(
           name,
